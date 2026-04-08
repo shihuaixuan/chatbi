@@ -37,8 +37,8 @@ public class JdbcDataSourceUtils {
     }
 
     /**
-     * 返回实际建连使用的 JDBC URL。若为 jdbc:mysql:aws:// 且主机为 localhost/127.0.0.1，
-     * 则规范为 jdbc:mysql://，以便使用标准 MySQL 驱动连接本地库。
+     * 返回实际建连使用的 JDBC URL。若为 jdbc:mysql:aws:// 且主机为 localhost/127.0.0.1， 则规范为 jdbc:mysql://，以便使用标准
+     * MySQL 驱动连接本地库。
      */
     public static String getConnectionUrl(String jdbcUrl) {
         if (jdbcUrl == null) {
@@ -48,7 +48,8 @@ public class JdbcDataSourceUtils {
         if (url.toLowerCase().startsWith(MYSQL_AWS_PREFIX)) {
             String rest = url.substring(MYSQL_AWS_PREFIX.length());
             if (rest.toLowerCase().startsWith("localhost") || rest.startsWith("127.0.0.1")) {
-                log.info("Normalize jdbc:mysql:aws:// (localhost) to jdbc:mysql:// for standard MySQL driver");
+                log.info(
+                        "Normalize jdbc:mysql:aws:// (localhost) to jdbc:mysql:// for standard MySQL driver");
                 return MYSQL_PREFIX + rest;
             }
         }
@@ -68,16 +69,16 @@ public class JdbcDataSourceUtils {
         if (database.getUrl().startsWith("jdbc:presto")
                 || database.getUrl().startsWith("jdbc:trino")) {
             if (database.getUrl().toLowerCase().contains("ssl=false")) {
-                try (Connection con = DriverManager.getConnection(connectionUrl,
-                        database.getUsername(), null)) {
+                try (Connection con =
+                        DriverManager.getConnection(connectionUrl, database.getUsername(), null)) {
                     return con != null;
                 } catch (SQLException e) {
                     log.error(e.toString(), e);
                 }
             }
         } else {
-            try (Connection con = DriverManager.getConnection(connectionUrl,
-                    database.getUsername(), database.passwordDecrypt())) {
+            try (Connection con = DriverManager.getConnection(connectionUrl, database.getUsername(),
+                    database.passwordDecrypt())) {
                 return con != null;
             } catch (SQLException e) {
                 log.error(e.toString(), e);

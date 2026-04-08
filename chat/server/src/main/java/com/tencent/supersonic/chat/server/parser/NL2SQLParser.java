@@ -3,6 +3,7 @@ package com.tencent.supersonic.chat.server.parser;
 import com.google.common.collect.Lists;
 import com.tencent.supersonic.chat.api.pojo.response.ChatParseResp;
 import com.tencent.supersonic.chat.api.pojo.response.QueryResp;
+import com.tencent.supersonic.chat.server.memory.MemOSClient;
 import com.tencent.supersonic.chat.server.pojo.ParseContext;
 import com.tencent.supersonic.chat.server.service.ChatManageService;
 import com.tencent.supersonic.chat.server.util.QueryReqConverter;
@@ -66,6 +67,17 @@ public class NL2SQLParser implements ChatQueryParser {
             + "#History Question: {{history_question}}"
             + "#History Mapped Schema: {{history_schema}}" + "#History SQL: {{history_sql}}"
             + "#Rewritten Question: ";
+
+    private static final String REWRITE_MEMOS_INSTRUCTION = ""
+            + "#Role: You are an intelligent data assistant."
+            + "#Task: You will be provided with a user's current question and their conversation history/memory retrieved from MemOS. "
+            + "Please rewrite the current question into a complete, independent, and stateless question that contains all necessary subjects, metrics, and dimensions."
+            + "#Rules: "
+            + "1. ALWAYS keep relevant entities, metrics, dimensions, values and date ranges."
+            + "2. ONLY respond with the rewritten question. Do not include any explanations."
+            + "3. If the current question is already complete, just output the current question."
+            + "#Current Question: {{current_question}}" + "#Recent Context: {{recent_context}}\n"
+            + "#Memory Context: {{memory_context}}" + "#Rewritten Question: ";
 
     public NL2SQLParser() {
         ChatAppManager.register(APP_KEY_MULTI_TURN,
@@ -170,6 +182,79 @@ public class NL2SQLParser implements ChatQueryParser {
         ChatApp chatApp = parseContext.getAgent().getChatAppConfig().get(APP_KEY_MULTI_TURN);
         if (Objects.isNull(chatApp) || !chatApp.isEnable()) {
             return;
+        }
+
+        try {
+            // [MemOS 记忆]
+            // 在系统开始正式无状态分词、匹配 Schema 和向量检索之前，截获原始请求。
+            // 尝试调用 MemOS 获取该用户的深层上下文记忆，并通过一组专用的 Prompt 交由大模型彻底重写问题。
+            MemOSClient memOSClient = ContextUtils.getBean(MemOSClient.class);
+            if (memOSClient != null) {
+                String userName = parseContext.getRequest().getUser() != null
+                        ? parseContext.getRequest().getUser().getName()
+                        : "default";
+                String sessionId = String.valueOf(parseContext.getRequest().getChatId());
+
+                List<QueryResp> recentQueries =
+                        getHistoryQueries(parseContext.getRequest().getChatId(), 3);
+                List<Map<String, String>> chatHistory = new ArrayList<>();
+                StringBuilder recentContextBuilder = new StringBuilder();
+                for (QueryResp histQuery : recentQueries) {
+                    Map<String, String> userMsg = new HashMap<>();
+                    userMsg.put("role", "user");
+                    userMsg.put("content", histQuery.getQueryText());
+                    chatHistory.add(userMsg);
+                    recentContextBuilder.append("User: ").append(histQuery.getQueryText())
+                            .append("\n");
+
+                    if (histQuery.getParseInfos() != null && !histQuery.getParseInfos().isEmpty()) {
+                        SemanticParseInfo histParseInfo = histQuery.getParseInfos().get(0);
+                        String histSql = histParseInfo.getSqlInfo() != null
+                                ? histParseInfo.getSqlInfo().getCorrectedS2SQL()
+                                : "";
+                        if (StringUtils.isNotBlank(histSql)) {
+                            Map<String, String> assistantMsg = new HashMap<>();
+                            assistantMsg.put("role", "assistant");
+                            assistantMsg.put("content", histSql);
+                            chatHistory.add(assistantMsg);
+                            recentContextBuilder.append("Assistant SQL: ").append(histSql)
+                                    .append("\n");
+                        }
+                    }
+                }
+
+                Map<String, Object> memResponse = memOSClient.searchMemories(
+                        queryNLReq.getQueryText(), userName, sessionId, chatHistory);
+                System.out.println("MemOS Client Response: " + memResponse);
+                if (memResponse != null) {
+                    String memories = com.alibaba.fastjson.JSONObject.toJSONString(memResponse);
+                    if (StringUtils.isNotBlank(memories) && !memories.equals("{}")) {
+                        Map<String, Object> variables = new HashMap<>();
+                        variables.put("current_question", queryNLReq.getQueryText());
+                        variables.put("recent_context", recentContextBuilder.toString());
+                        variables.put("memory_context", memories);
+
+                        Prompt prompt =
+                                PromptTemplate.from(REWRITE_MEMOS_INSTRUCTION).apply(variables);
+                        ChatLanguageModel chatLanguageModel = ModelProvider
+                                .getChatModel(ModelConfigHelper.getChatModelConfig(chatApp));
+                        Response<AiMessage> response =
+                                chatLanguageModel.generate(prompt.toUserMessage());
+                        String rewrittenQuery = response.content().text();
+                        keyPipelineLog.info("MemOS QueryRewrite modelReq:\n{} \nmodelResp:\n{}",
+                                prompt.text(), response);
+
+                        String originalQuery = queryNLReq.getQueryText();
+                        parseContext.getRequest().setQueryText(rewrittenQuery);
+                        queryNLReq.setQueryText(rewrittenQuery);
+                        log.info("Original Query: {}, MemOS Rewritten Query: {}", originalQuery,
+                                rewrittenQuery);
+                        return; // successfully rewrote using MemOS
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.error("MemOS query rewrite failed, falling back to original logic", e);
         }
 
         List<QueryResp> historyQueries =

@@ -3,6 +3,8 @@ target/
 .vscode/
 .github
 .codebuddy/
+.skill/
+.agent
 .pnpm-store
 logs/
 log/

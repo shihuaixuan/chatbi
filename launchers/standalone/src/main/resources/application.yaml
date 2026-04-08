@@ -56,3 +56,20 @@ knife4j:
     default:
       title: ChatBI API Documents
       description: ChatBI API Documents
+
+memos:
+  enabled: true
+  base-url: http://localhost:8000
+  top-k: 5
+  search-memory-type: All
+  mode: fast
+  dedup: mmr
+  relativity: 0.0
+  include-preference: true
+  pref-top-k: 6
+  search-tool-memory: true
+  tool-mem-top-k: 6
+  include-skill-memory: true
+  skill-mem-top-k: 3
+  internet-search: false
+  threshold: 0.0
